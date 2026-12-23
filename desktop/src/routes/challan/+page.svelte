@@ -60,6 +60,7 @@
   let outwards = $state<Challan[]>([]);
   let movements = $state<OutwardMovement[]>([]);
   let lines = $state<DraftLine[]>([]);
+  let itemPickers = $state<Array<{ commitTyped: () => void } | undefined>>([]);
 
   const typeNames = $derived(documentTypes.filter((type) => type.direction === direction).map((type) => type.name));
   const catalogOptions = $derived(catalog.map((item) => ({ value: String(item.id), label: item.name })));
@@ -380,6 +381,7 @@
       if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new Error("Enter a valid challan date.");
       if (!party) throw new Error("Choose a party, or add the typed name.");
       if (!docType.trim()) throw new Error("Choose a document type for this direction.");
+      for (const picker of itemPickers.slice(0, lines.length)) picker?.commitTyped();
       const ready = prepareLines();
       saving = true;
       const destination = `/challans?dir=${direction}${!record && direction === "INWARD" ? "&status=OPEN" : ""}`;
@@ -491,6 +493,7 @@
                         <span class="item-name">{line.description}</span>
                       {:else}
                         <PickField label={`Item on line ${index + 1}`} hideLabel placeholder="Search item"
+                          bind:this={itemPickers[index]}
                           options={pickerOptions(line)} value={pickerValue(line)} onSelect={(value) => selectItem(line, value)}
                           onAdd={(name) => addItem(line, name)} onUseText={(name) => useText(line, name)}
                           disabled={saving || saved || adding} busy={adding} />

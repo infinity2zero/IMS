@@ -96,8 +96,11 @@ async function fixture(page, { onboarded = true } = {}) {
     if (command === "save_challan") {
       // Rust tests exercise the real transaction. Here the IPC boundary captures the assembled edit.
       saves.push(payload.input);
-      db.prepare("UPDATE challans SET gate_pass_no=? WHERE id=?").run(payload.input.gatePass, payload.input.id);
-      return payload.input.id;
+      if (payload.input.id) {
+        db.prepare("UPDATE challans SET gate_pass_no=? WHERE id=?").run(payload.input.gatePass, payload.input.id);
+        return payload.input.id;
+      }
+      return 99;
     }
     if (command === "save_attendance") {
       const date = String(payload.date || "");
@@ -228,6 +231,36 @@ test("both directions have pencil actions; the prefilled editor has a visible ca
   await page.getByRole("option", { name: "Add “Fixture Washer”" }).click();
   await expect(nextPicker).toHaveValue("Fixture Washer");
   expect(db.prepare("SELECT count(*) AS n FROM item_catalog WHERE name = ?").get("Fixture Washer").n).toBe(1);
+});
+
+test("typed challan item text is kept on save without a catalog click", async ({ page }) => {
+  const { db, saves } = await fixture(page);
+  await page.goto(`${baseURL}/challan`);
+  await expect(page.getByRole("heading", { name: "New challan" })).toBeVisible();
+  const party = page.getByRole("combobox", { name: "Party" });
+  await party.fill("Sample Fabrication");
+  await page.getByRole("option", { name: "Sample Fabrication" }).click();
+  const item = page.getByRole("combobox", { name: "Item on line 1" });
+  const typed = "RAHUL PISTON repair 1A-01 FLANCH AND THREAD REPAIR";
+  await item.fill(typed);
+  await page.getByLabel("Quantity on line 1").fill("5");
+  await page.getByRole("button", { name: "Save challan" }).click();
+  await expect(page.getByRole("heading", { name: "Challans", exact: true })).toBeVisible();
+  expect(saves[0].lines).toMatchObject([{ description: typed, qtyMilli: 5000, item_id: null }]);
+  expect(db.prepare("SELECT count(*) AS n FROM item_catalog WHERE name = ?").get(typed).n).toBe(0);
+});
+
+test("typed exact catalog item name is selected on save", async ({ page }) => {
+  const { saves } = await fixture(page);
+  await page.goto(`${baseURL}/challan`);
+  const party = page.getByRole("combobox", { name: "Party" });
+  await party.fill("Sample Fabrication");
+  await page.getByRole("option", { name: "Sample Fabrication" }).click();
+  await page.getByRole("combobox", { name: "Item on line 1" }).fill("Test Bearing");
+  await page.getByLabel("Quantity on line 1").fill("2");
+  await page.getByRole("button", { name: "Save challan" }).click();
+  await expect(page.getByRole("heading", { name: "Challans", exact: true })).toBeVisible();
+  expect(saves[0].lines).toMatchObject([{ description: "Test Bearing", qtyMilli: 2000, item_id: 11 }]);
 });
 
 test("a returned challan becomes a pending bill and keeps its quantity", async ({ page }) => {

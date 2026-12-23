@@ -41,6 +41,25 @@
   const matches = $derived(folded ? options.filter((option) => option.label.toLowerCase().includes(folded)) : options);
   const missing = $derived(!!search && !matches.some((option) => option.label.trim().toLowerCase() === folded));
 
+  function exactMatch(name: string) {
+    const foldedName = name.trim().toLowerCase();
+    return options.find((option) => option.label.trim().toLowerCase() === foldedName);
+  }
+
+  export function commitTyped() {
+    if (disabled || busy) return;
+    const typed = (query ?? "").trim();
+    const current = selectedLabel.trim();
+    query = null;
+    if (!typed || typed.toLowerCase() === current.toLowerCase()) return;
+    const match = exactMatch(typed);
+    if (match) {
+      if (match.value !== value) onSelect(match.value);
+      return;
+    }
+    if (!value && onUseText) onUseText(typed);
+  }
+
   function choose(next: string) {
     const name = search;
     const canCreate = missing && !busy;
@@ -68,7 +87,7 @@
     bind:open
     loop
     onOpenChange={(next) => {
-      if (!next) query = null;
+      if (!next) commitTyped();
     }}
   >
     <div class="anchor" bind:this={anchor}>

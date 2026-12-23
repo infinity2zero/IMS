@@ -2,18 +2,18 @@ name: Build desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag. Leave blank to use v plus the app version.
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            artifact: Vishwakarma-mac
-          - platform: windows-latest
-            artifact: Vishwakarma-windows
-    runs-on: ${{ matrix.platform }}
+    runs-on: windows-latest
     defaults:
       run:
         working-directory: desktop
@@ -38,16 +38,7 @@ jobs:
       - name: Build desktop app
         run: npm run tauri build
 
-      - name: Package Mac portable app
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p portable
-          ditto -c -k --sequesterRsrc --keepParent \
-            src-tauri/target/release/bundle/macos/Vishwakarma.app \
-            portable/Vishwakarma-portable-mac.zip
-
       - name: Package Windows portable app
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $release = "src-tauri/target/release"
@@ -57,24 +48,44 @@ jobs:
           Get-ChildItem "$release/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "portable/Vishwakarma-portable-windows.zip" -Force
 
-      - name: Upload Mac build
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: |
-            desktop/src-tauri/target/release/bundle/dmg/*.dmg
-            desktop/src-tauri/target/release/bundle/macos/*.app
-            desktop/portable/Vishwakarma-portable-mac.zip
-          if-no-files-found: error
-
       - name: Upload Windows build
-        if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: Vishwakarma-windows
           path: |
             desktop/src-tauri/target/release/bundle/msi/*.msi
             desktop/src-tauri/target/release/bundle/nsis/*.exe
             desktop/portable/Vishwakarma-portable-windows.zip
           if-no-files-found: error
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ inputs.tag }}".Trim()
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v$version" }
+          if ($tag -notmatch '^v') { $tag = "v$tag" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $files = @(
+            Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi"
+            Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe"
+            Get-Item "portable/Vishwakarma-portable-windows.zip"
+          ) | ForEach-Object { $_.FullName }
+          if ($files.Count -lt 3) {
+            throw "Expected MSI, NSIS installer, and portable zip before publishing the release."
+          }
+          gh release view $env:TAG 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+          } else {
+            gh release create $env:TAG @files --title "Vishwakarma $env:TAG" --generate-notes
+          }
